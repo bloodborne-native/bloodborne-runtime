@@ -150,6 +150,10 @@ The MetalFX upscaler came from [bmy/bbport-mac](https://github.com/bmy/bbport-ma
   uses Metal's tessellator instead.
 - Cheaper motion vectors (smaller target, no history stores): the cost is the extra vertex
   outputs.
+- Holding plain draws inside tessellation runs (MojahedAbushawish's change for Wooloomooloo2's
+  port: 86 runs a frame at the clinic lamp down to 11, +14% there): not taken, nothing to gain
+  here. This renderer already has about 10 runs a frame in the clinic (3,079 tessellated draws a
+  second, 2,618 of them right after another; the "tessellated draws" line of `BB_FRAME_STATS`).
 - Texture upload baselines (`BB_IMAGE_UPLOAD_BASELINE=1`, from the Supermedo fork): slightly
   slower uncapped, equal capped; stays opt-in.
 - KosmicKrisp (Mesa's Vulkan on Metal 4): correct, about 3× slower than MoltenVK.

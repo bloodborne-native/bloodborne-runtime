@@ -411,6 +411,11 @@ add_executable(image-upload-hash-test EXCLUDE_FROM_ALL ../tests/test_image_uploa
 target_compile_options(image-upload-hash-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_include_directories(image-upload-hash-test PRIVATE shadps4)
 target_link_libraries(image-upload-hash-test PRIVATE PkgConfig::XXHASH)
+# Adam Durham's RangeSet check against a byte map (Wooloomooloo2/bloodborne_mac_port 9eb3c61).
+add_executable(range-set-test EXCLUDE_FROM_ALL ../tests/test_range_set.cpp)
+target_include_directories(range-set-test PRIVATE shadps4)
+target_link_libraries(range-set-test PRIVATE Boost::headers)
+target_compile_options(range-set-test PRIVATE -UNDEBUG)
 add_executable(slot-vector-test EXCLUDE_FROM_ALL ../tests/test_slot_vector.cpp
     shim/common/slot_vector_pages.cpp)
 target_compile_options(slot-vector-test PRIVATE -UNDEBUG -D_DEBUG -Wall -Wextra -Werror)
@@ -495,7 +500,7 @@ target_compile_options(upscaler-support-test PRIVATE -UNDEBUG)
 # Vulkan::UniqueImage now), translation-memory-test (BufferCopyShaderHash is gone). Their targets
 # stay, so a repair has somewhere to start.
 if (BUILD_TESTING)
-    set(BBGPU_TESTS image-upload-hash-test slot-vector-test handle-table-test avplayer-queue-test
+    set(BBGPU_TESTS range-set-test image-upload-hash-test slot-vector-test handle-table-test avplayer-queue-test
         avplayer-clock-test fixed-quad-tessellation-test motion-history-test ui-composition-test
         cp-decoder-test settings-test trophy-queue-test upscaler-support-test)
     foreach(test IN LISTS BBGPU_TESTS)

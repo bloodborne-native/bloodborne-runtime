@@ -58,7 +58,10 @@ Changes taken from other ports of bbport, with thanks:
   [**MojahedAbushawish**](https://github.com/MojahedAbushawish)'s lazy texture usages there
   (`f151a8f`, #33, merged by Mark Hall in `4fcca1d`): textures are made without the ShaderWrite
   and PixelFormatView usages until a view needs one, adapted to this renderer's images
-  (`VideoCore::Image::allowed_storage`).
+  (`VideoCore::Image::allowed_storage`). The buffer cache's `RangeSet` on a `std::map` of
+  disjoint ranges, with its randomized test (`tests/test_range_set.cpp`), from
+  [**Adam Durham**](https://github.com/adurham)'s fix there (`9eb3c61`, #162): Boost.ICL's
+  `interval_set` corrupts itself with Apple's current libc++.
 - [**Supermedo/bloodborne_pc**](https://github.com/Supermedo/bloodborne_pc) (GPL-2.0-or-later),
   the Windows fork:
   - `79d44f0` (Ambrose): per-user trophy event persistence (`src/runtime_trophies.c`), adapted
