@@ -84,6 +84,25 @@ jobs:
           BB_ARCH=arm64 bash build.sh --test
           ccache --show-stats
 
+      # A dependency that fails says only "Command failed" in the build's output; its own log says
+      # why. On failure: the end of the log of each dependency step that did not finish.
+      - name: Dependency logs
+        if: failure()
+        run: |
+          for stamp in deps/macos-arm64/.build/*/src/*-stamp; do
+            [[ -d $stamp ]] || continue
+            name=$(basename "$stamp" -stamp)
+            for step in configure build install; do
+              [[ -e $stamp/$name-$step ]] && continue
+              for log in "$stamp/$name-$step"-*.log; do
+                [[ -s $log ]] || continue
+                echo "::group::$log"
+                tail -n 80 "$log"
+                echo "::endgroup::"
+              done
+            done
+          done
+
       - name: Save compiler cache
         if: always()
         continue-on-error: true # a re-run of the same commit finds the key taken
