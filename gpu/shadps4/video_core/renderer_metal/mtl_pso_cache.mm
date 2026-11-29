@@ -467,10 +467,13 @@ const RenderPipeline* PsoCache::GetRenderPipeline(const Vulkan::GraphicsPipeline
                                                        const CompiledShader* fs,
                                                        const RenderPipelineInput& input) {
     ASSERT(vs && vs->function);
+    // The fragment function for these targets' channel order (function constants; the function
+    // the shader was built with for targets in order).
+    void* const fs_function = fs ? fs->FunctionFor(Shader::MrtOrder(key.color_buffers)) : nullptr;
     const RenderMapKey map_key{
         .key = key,
         .vs = vs->function,
-        .fs = fs ? fs->function : nullptr,
+        .fs = fs_function,
         .attributes_hash = XXH3_64bits(input.vertex_attributes.data(),
                                        input.vertex_attributes.size_bytes()),
         .rect_list_triangles = input.rect_list_triangles,
@@ -539,7 +542,7 @@ const RenderPipeline* PsoCache::GetRenderPipeline(const Vulkan::GraphicsPipeline
             desc.label = [NSString stringWithUTF8String:StageHashes(key).c_str()];
             desc.vertexFunction = (__bridge id<MTLFunction>)vs->function;
             if (pipeline->fs) {
-                desc.fragmentFunction = (__bridge id<MTLFunction>)fs->function;
+                desc.fragmentFunction = (__bridge id<MTLFunction>)fs_function;
             }
             if (tessellation) {
                 // The tessellator's state comes from the evaluation shader's execution modes:
@@ -724,7 +727,7 @@ const RenderPipeline* PsoCache::GetRenderPipeline(const Vulkan::GraphicsPipeline
         // functions alive by retaining them here.
         pipeline->vertex_function = (__bridge_retained void*)(__bridge id)vs->function;
         if (fs) {
-            pipeline->fragment_function = (__bridge_retained void*)(__bridge id)fs->function;
+            pipeline->fragment_function = (__bridge_retained void*)(__bridge id)fs_function;
         }
         ++counters.failures;
     }

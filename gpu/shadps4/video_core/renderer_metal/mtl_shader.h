@@ -146,6 +146,9 @@ struct StageInput {
     bool operator==(const StageInput&) const = default;
 };
 
+/// The function constants of the colour exports' channel order (CompiledShader::mrt_constants).
+constexpr u32 kMrtOrderConstant = 1000;
+
 struct CompiledShader {
     CompiledShader() = default;
     ~CompiledShader(); // releases `library` and `function`
@@ -173,6 +176,14 @@ struct CompiledShader {
     u32 num_textures{};
     u32 num_samplers{};
     bool from_disk_cache{};
+    /// The MSL reads the colour exports' channel order from function constants kMrtOrderConstant
+    /// and kMrtOrderConstant + 1 instead of PushData::mrt_order (fragment shaders with
+    /// Profile::free_colour; BuildLibrary).
+    bool mrt_constants{};
+    /// The function for targets with this channel order (Shader::MrtOrder): `function` itself for
+    /// targets in order or a shader without the constants, otherwise a specialization of it, made
+    /// once per library and order and kept (id<MTLFunction>, not retained for the caller).
+    void* FunctionFor(const std::array<u32, 2>& mrt_order) const;
     /// Compute: the module's LocalSize execution mode (threadsPerThreadgroup of a dispatch); MSL
     /// has no way to declare it, SPIRV-Cross turns gl_WorkGroupSize into a constant. Always read
     /// from the SPIR-V, also on a disk cache hit.

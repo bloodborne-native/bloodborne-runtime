@@ -4,6 +4,8 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <span>
 #include "common/types.h"
 #include "shader_recompiler/frontend/tessellation.h"
@@ -204,6 +206,41 @@ struct PsColorBuffer {
 
     bool operator==(const PsColorBuffer& other) const = default;
 };
+
+/// bbport: where each exported colour component of a target with this swizzle goes (Profile::
+/// free_colour): two bits per component, 0xe4 in order. Components the target does not take get
+/// the channels left over. A zero swizzle (no target) maps every component to itself.
+inline u32 MrtChannelOrder(const AmdGpu::CompMapping& swizzle) {
+    std::array<s32, 4> channel_of{-1, -1, -1, -1};
+    u32 taken = 0;
+    for (u32 channel = 0; channel < 4; ++channel) {
+        const u32 component = swizzle.Map(channel);
+        if (component < 4 && channel_of[component] < 0) {
+            channel_of[component] = s32(channel);
+            taken |= 1u << channel;
+        }
+    }
+    u32 order = 0;
+    for (u32 component = 0; component < 4; ++component) {
+        if (channel_of[component] < 0) {
+            channel_of[component] = std::countr_one(taken);
+            taken |= 1u << channel_of[component];
+        }
+        order |= u32(channel_of[component]) << (component * 2);
+    }
+    return order;
+}
+
+/// The orders of all targets, a byte each (PushData::mrt_order's layout; 0xe4e4e4e4 in order).
+inline std::array<u32, 2> MrtOrder(std::span<const PsColorBuffer, MaxColorBuffers> color_buffers) {
+    std::array<u32, 2> words{0xe4e4e4e4u, 0xe4e4e4e4u};
+    for (u32 cb = 0; cb < MaxColorBuffers; ++cb) {
+        auto& word = words[cb / 4];
+        const u32 shift = cb % 4 * 8;
+        word = (word & ~(0xffu << shift)) | (MrtChannelOrder(color_buffers[cb].swizzle) << shift);
+    }
+    return words;
+}
 
 struct HwFragmentRuntimeInfo {
     struct PsInput {

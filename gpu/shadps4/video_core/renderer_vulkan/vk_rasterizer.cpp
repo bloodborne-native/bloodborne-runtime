@@ -149,23 +149,8 @@ static Shader::PushData MakeUserData(const AmdGpu::Regs& regs) {
         if (swizzle == AmdGpu::IdentityMapping) {
             continue;
         }
-        std::array<s32, 4> channel_of{-1, -1, -1, -1};
-        u32 taken = 0;
-        for (u32 channel = 0; channel < 4; ++channel) {
-            const u32 component = swizzle.Map(channel);
-            if (component < 4 && channel_of[component] < 0) {
-                channel_of[component] = s32(channel);
-                taken |= 1u << channel;
-            }
-        }
-        u32 order = 0;
-        for (u32 component = 0; component < 4; ++component) {
-            if (channel_of[component] < 0) {
-                channel_of[component] = std::countr_one(taken);
-                taken |= 1u << channel_of[component];
-            }
-            order |= u32(channel_of[component]) << (component * 2);
-        }
+        // The same order the Metal pipelines take as function constants (Shader::MrtOrder).
+        const u32 order = Shader::MrtChannelOrder(swizzle);
         auto& word = push_data.mrt_order[cb / 4];
         word = (word & ~(0xffu << (cb % 4 * 8))) | (order << (cb % 4 * 8));
     }
