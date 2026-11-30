@@ -70,6 +70,7 @@ BB_GAME_DIR=/path/to/your/game bash run.sh
 | Variable | Effect |
 |---|---|
 | `BB_GAME_DIR` | The game folder |
+| `BB_MRT_CONSTANTS=0` | Metal: the colour exports' channel order read per draw from the push data instead of set as function constants per pipeline (`docs/PERFORMANCE.md`) |
 | `BB_HIDDEN_WINDOW=1` | The window is made hidden and never shown (test runs with `HEADLESS=1`) |
 | `BB_OUTPUT_RES=WxH`, `BB_RENDER_RES=WxH` | Output size, and the game's render size (with `BB_RENDER_RES`, also set `BB_DMEM_MB`) |
 | `BB_LOW_MEMORY=0/1` | The low-memory mode, over `bbport.ini`'s `low_memory` (the launcher's switch; off by default): the game's memory given to Metal in 16 MiB pieces as it is used (`BB_POOL_PIECE_MB`), about 3.6 GB counted in the clinic instead of 8.4, and the texture cache capped (`BB_GC_BUDGET_CAP_MB`) |

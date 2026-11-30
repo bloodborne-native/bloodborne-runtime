@@ -116,6 +116,13 @@ function(bb_package name)
     set(BB_${name}_DIR "${dir}" PARENT_SCOPE)
     set(BB_${name}_SRC "${dir}/src/${name}" PARENT_SCOPE)
     set(BB_${name}_BIN "${dir}/src/${name}-build" PARENT_SCOPE)
+    # SDL3 tells its sources from generated files by a plain string prefix (sdl_source_group in its
+    # cmake/sdlcommands.cmake), which src/sdl3-build passes after src/sdl3: its generated
+    # SDL_revision.h then goes to source_group(TREE), and CMake 4.5 refuses it ("is not a prefix of
+    # file"). Its build tree is <dir>/build instead; only SDL3 rebuilds.
+    if (name STREQUAL "sdl3")
+        set(BB_${name}_BIN "${dir}/build" PARENT_SCOPE)
+    endif()
 endfunction()
 
 # No -G: ExternalProject passes the generator this build was configured with.

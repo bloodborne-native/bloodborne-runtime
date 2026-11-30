@@ -806,8 +806,46 @@ bool WriteFileAtomic(const std::filesystem::path& path, const std::string& text)
 struct MetalObjects {
     id<MTLLibrary> library;
     id<MTLFunction> function;
+    bool mrt_constants{}; ///< CompiledShader::mrt_constants
     std::string error; ///< empty on success
 };
+
+/// The colour exports' channel order read from function constants instead of the push data:
+/// `push_data.mrt_order0`/`1` (every fragment shader with Profile::free_colour reads it so) become
+/// constants the pipeline sets (CompiledShader::FunctionFor), so the compiler writes each component
+/// to a fixed channel instead of indexing the outputs at run time. Undefined, they are the order in
+/// place: the function the library makes serves targets in order. Applied to the text compiled,
+/// not the cached text, so cached MSL gets it too. M3 Pro, Iosefka's Clinic, headless, two pairs in
+/// both orders, constants against read per draw: 46.7 against 40.1 FPS (p90 24.8 against 30.0 ms)
+/// and 42.1 against 38.2 FPS (p90 29.7 against 39.8 ms).
+/// BB_MRT_CONSTANTS=0: the order read from the push data.
+bool UseMrtConstants(std::string& msl) {
+    static const bool enabled = [] {
+        const char* env = std::getenv("BB_MRT_CONSTANTS");
+        return !(env && env[0] == '0');
+    }();
+    constexpr std::string_view anchor = "using namespace metal;\n";
+    const size_t at = msl.find(anchor);
+    if (!enabled || at == std::string::npos || msl.find("push_data.mrt_order") == std::string::npos) {
+        return false;
+    }
+    for (const char* index : {"0", "1"}) {
+        const std::string from = std::string("push_data.mrt_order") + index;
+        const std::string to = std::string("bb_mrt_order") + index;
+        for (size_t pos = 0; (pos = msl.find(from, pos)) != std::string::npos; pos += to.size()) {
+            msl.replace(pos, from.size(), to);
+        }
+    }
+    msl.insert(at + anchor.size(),
+               fmt::format("\nconstant uint bb_mrt_order0_set [[function_constant({0})]];\n"
+                           "constant uint bb_mrt_order1_set [[function_constant({1})]];\n"
+                           "constant uint bb_mrt_order0 = is_function_constant_defined(bb_mrt_order0_set) "
+                           "? bb_mrt_order0_set : 0xe4e4e4e4u;\n"
+                           "constant uint bb_mrt_order1 = is_function_constant_defined(bb_mrt_order1_set) "
+                           "? bb_mrt_order1_set : 0xe4e4e4e4u;\n",
+                           kMrtOrderConstant, kMrtOrderConstant + 1));
+    return true;
+}
 
 /// The text of `msl` with SPIRV-Cross' numbered names renumbered in order of first use, and its
 /// function named after the result: translations that differ only in those numbers become one text,
@@ -887,10 +925,12 @@ MetalObjects BuildLibrary(id<MTLDevice> device, const std::string& msl, const st
         } else {
             options.fastMathEnabled = !safe_math;
         }
+        std::string source = msl;
+        objects.mrt_constants = UseMrtConstants(source);
         NSError* error = nil;
         const auto library_start = std::chrono::steady_clock::now();
         id<MTLLibrary> library =
-            [device newLibraryWithSource:[NSString stringWithUTF8String:msl.c_str()]
+            [device newLibraryWithSource:[NSString stringWithUTF8String:source.c_str()]
                                  options:options
                                    error:&error];
         // BB_SHADER_LOG=1 (N2.5): MSL compiled to libraries, the running total, against the
@@ -917,8 +957,15 @@ MetalObjects BuildLibrary(id<MTLDevice> device, const std::string& msl, const st
         library.label = [[NSString alloc] initWithBytes:label.data()
                                                  length:label.size()
                                                encoding:NSUTF8StringEncoding];
+        // With the channel order's constants the function is specialized with none set: the order
+        // in place (a function with function constants is made through constantValues).
+        NSString* name = [NSString stringWithUTF8String:entry.c_str()];
         id<MTLFunction> function =
-            [library newFunctionWithName:[NSString stringWithUTF8String:entry.c_str()]];
+            objects.mrt_constants
+                ? [library newFunctionWithName:name
+                                constantValues:[MTLFunctionConstantValues new]
+                                         error:&error]
+                : [library newFunctionWithName:name];
         if (!function) {
             objects.error = fmt::format("Metal: function '{}' not found in the library", entry);
             return objects;
@@ -1270,6 +1317,7 @@ CompileResult ShaderCompiler::Compile(std::span<const u32> spirv, u64 hash, std:
         ++counters.cache_hits;
     }
     shader->from_disk_cache = cached;
+    shader->mrt_constants = objects.mrt_constants;
     shader->library = (__bridge_retained void*)objects.library;
     shader->function = (__bridge_retained void*)objects.function;
 
