@@ -5,6 +5,9 @@
 // functions, which encode it into one MTLCommandBuffer on MoltenVK's queue. Objective-C++ only.
 
 #pragma once
+#include <cstdlib>
+#include <cstdio>
+#include <chrono>
 
 #ifndef __OBJC__
 #error "mtl_frame.h is for Objective-C++ (.mm) files only"
@@ -180,6 +183,25 @@ void EndEncoders(Owned& o);
 void CommitChunk(Owned& o);
 /// Fenced ordering: keeps this command buffer's fences until the GPU is done with it.
 void RetainFencesUntilDone(Owned& o);
+/// Clears `objects` (freed in a command buffer's completion handler) and, with
+/// BB_LONG_FRAMES, logs it when it takes 2 ms or more: completion handlers run in order on one
+/// queue, so a slow one delays the completion of every command buffer after it.
+template <typename Container>
+inline void TimedRelease(const char* what, Container& objects) {
+    static const bool log = std::getenv("BB_LONG_FRAMES") != nullptr;
+    if (!log) {
+        objects.clear();
+        return;
+    }
+    const std::size_t count = objects.size();
+    const auto start = std::chrono::steady_clock::now();
+    objects.clear();
+    const double ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    if (ms >= 2.0) {
+        std::printf("Metal: completion handler released %zu %s in %.1f ms\n", count, what, ms);
+    }
+}
 
 /// Hands the command buffer's scratch buffers back to the pool once the GPU is done with it
 /// (before commit).

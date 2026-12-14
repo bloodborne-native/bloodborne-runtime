@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "bbport_metal_residency.h"
 #include "bbport_frame_rate.h"
 #include <algorithm>
 #include <cmath>
@@ -32,6 +33,7 @@
 
 extern "C" void runtime_sleep_stats(uint64_t* calls, uint64_t* ns, uint64_t* requested_ns);
 extern "C" void runtime_wait_report(double frames);
+extern "C" void runtime_long_frame(double frame_ms, u64 residency_commits);
 #include "video_core/page_manager.h"
 #include "core/libraries/videoout/videoout_error.h"
 #include "imgui/renderer/imgui_core.h"
@@ -428,6 +430,7 @@ void VideoOutDriver::Flip(const Request& req) {
         static std::vector<double> intervals;
         intervals.push_back(frame_ms);
         last = now;
+        runtime_long_frame(frame_ms, BbMetalResidency::Commits()); // bbport BB_LONG_FRAMES: what each thread did in a long frame
         // Stall diagnostics: what happened during a long frame.
         static u64 last_gpu_ns, last_images, last_image_bytes, last_buffer_bytes;
         static u64 last_t[6], last_minflt, last_sigf, last_pc, last_pp, last_rc, last_rp;

@@ -2,6 +2,7 @@
 // From Wooloomooloo2/bloodborne_mac_port (0b50589, GPL-2.0-or-later), adapted to bloodborne-runtime.
 // bbport: Metal::Device (Metal-native renderer, spec component 1).
 
+#include <mach/mach_time.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -236,6 +237,22 @@ u64 Device::Commit(void* command_buffer) {
             shared->errors.fetch_add(1, std::memory_order_relaxed);
             LOG_ERROR(Render, "Metal command buffer of tick {} failed: {}", tick,
                       done.error ? done.error.localizedDescription.UTF8String : "unknown error");
+        }
+        // BB_LONG_FRAMES: how long after the GPU finished this handler ran (handlers run in
+        // order on one queue: a slow one ahead of it delays every frame's completion).
+        static const bool late_log = std::getenv("BB_LONG_FRAMES") != nullptr;
+        if (late_log && done.GPUEndTime > 0) {
+            static mach_timebase_info_data_t base = [] {
+                mach_timebase_info_data_t b;
+                mach_timebase_info(&b);
+                return b;
+            }();
+            const double now = double(mach_absolute_time()) * base.numer / base.denom / 1e9;
+            const double late_ms = (now - done.GPUEndTime) * 1e3;
+            if (late_ms >= 10.0) {
+                std::printf("Metal: tick %llu completed %.1f ms after the GPU finished it\n",
+                            (unsigned long long)tick, late_ms);
+            }
         }
         RaiseTo(shared->gpu_tick, tick);
         shared->gpu_tick.notify_all();

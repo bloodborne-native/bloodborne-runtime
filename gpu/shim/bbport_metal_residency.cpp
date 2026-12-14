@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include <atomic>
 #include "bbport_metal_residency.h"
 
 #ifdef __APPLE__
@@ -80,8 +81,10 @@ id ExportTexture(State& s, VkImage image) {
     return static_cast<id>(info.mtlTexture);
 }
 
+std::atomic<std::uint64_t> commits{0};
 void Commit(State& s) {
     Send(s.set, "commit");
+    commits.fetch_add(1, std::memory_order_relaxed);
 }
 
 /// Keeps a removed object alive past the command buffers already committed (see SetTicks).
@@ -290,6 +293,10 @@ void SetTicks(std::uint64_t (*current)(void*), std::uint64_t (*completed)(void*)
     s.tick_context = context;
 }
 
+std::uint64_t Commits() {
+    return commits.load(std::memory_order_relaxed);
+}
+
 void ReleaseRetired() {
     auto& s = Get();
     if (!s.set) {
@@ -303,10 +310,14 @@ void ReleaseRetired() {
     static const bool stats = std::getenv("BB_FRAME_STATS") != nullptr;
     if (stats && now - last >= std::chrono::seconds(5)) {
         last = now;
+        static std::uint64_t last_commits = 0;
+        const std::uint64_t now_commits = commits.load(std::memory_order_relaxed);
         std::printf("Residency: %zu removed objects waiting, %llu released; set holds %zu "
-                    "memories and %zu images\n",
+                    "memories and %zu images; %llu commits in this window\n",
                     s.retired.size(), static_cast<unsigned long long>(s.released),
-                    s.memories.size(), s.images.size());
+                    s.memories.size(), s.images.size(),
+                    static_cast<unsigned long long>(now_commits - last_commits));
+        last_commits = now_commits;
     }
 }
 #else
@@ -325,6 +336,9 @@ void RemoveMetalBuffer(VkBuffer) {}
 void RemoveImage(VkImage) {}
 void SetTicks(std::uint64_t (*)(void*), std::uint64_t (*)(void*), void*) {}
 void ReleaseRetired() {}
+std::uint64_t Commits() {
+    return 0;
+}
 #endif
 
 } // namespace BbMetalResidency

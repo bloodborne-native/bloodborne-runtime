@@ -155,6 +155,13 @@ extern uint64_t bb_image_base;
 
 /* Host thread id (logs, statistics). */
 uint64_t bb_gettid(void);
+/* Every thread of the process with its id (bb_gettid's), name and CPU time so far; returns the
+ * count (0 where the system has no such list). For BB_LONG_FRAMES. */
+typedef struct { uint64_t id, cpu_ns; char name[48]; } BbThreadTime;
+int bb_list_threads(BbThreadTime *out, int max);
+/* The system's memory events so far: compressions, decompressions, swap-ins, swap-outs (all 0
+ * where unknown). For BB_LONG_FRAMES: whether the system was short of memory during a frame. */
+void bb_system_memory_events(uint64_t out[4]);
 /* Copies up to n bytes from src without faulting on unmapped memory; returns the bytes read. */
 size_t bb_read_memory(void *dst, uintptr_t src, size_t n);
 /* One line describing the host mapping that contains `address` (crash reports); 0 when none. */

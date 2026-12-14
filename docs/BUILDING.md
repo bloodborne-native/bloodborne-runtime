@@ -104,7 +104,8 @@ BB_GAME_DIR=/path/to/your/game bash run.sh
 | `BB_PATCHES_XML` | The game's patch list the runtime builds its patches from at start (default `patches/Bloodborne.xml`) |
 | `BB_PROBE_PROGRAM` | The program `run.sh` asks for the scaled render and output sizes (`bb-probe --print-scaled SETTINGS`) when `BB_PROBE` wraps it in another command; default `out/bb-probe` |
 | `BB_FRAME_STATS=1` | Frame statistics in the log |
-| `BB_WAIT_STATS=1` | With the frame statistics, where the game's threads wait (mutexes, condition variables, semaphores, sleeps) by call site; off by default (it costs the waiting threads 3–10%); also on with `BB_WAIT_LOG=FILE` |
+| `BB_WAIT_STATS=1` | With the frame statistics, where the game's threads wait (mutexes, condition variables, semaphores, sleeps, event queues, the previous frame) by call site; off by default (it costs the waiting threads 3–10%); also on with `BB_WAIT_LOG=FILE` |
+| `BB_LONG_FRAMES=MS` | With the frame statistics, a record of every frame longer than MS ms (`1`: 80): each thread's CPU time (dispatch threads named by their queue), its waits by kind with the call sites of its longest one, and the rest (runnable but not running, or a wait the runtime does not see); the process's faults and involuntary switches, the system's memory compressions and swaps, and residency set commits. Also logs Metal completion handlers that take 2 ms or more and completions that run 10 ms or more after the GPU finished. Off by default |
 | `BB_THREAD_QOS=0` | The GPU command processor and the recorders at the default QoS class, as before (default: user-interactive, so Apple platforms keep them on the performance cores) |
 | `BB_SKIP_GAME_CHECK=1` | Skip the game folder check |
 

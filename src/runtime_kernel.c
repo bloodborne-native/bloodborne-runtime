@@ -375,7 +375,98 @@ static void guest_call_sites(uint64_t out[3]) {
     out[0]=out[1]=out[2]=0;
     for (int i=0;i<400 && found<3 && (uintptr_t)(sp+i+1)<=stack_hi;++i) if (sp[i]>=text_lo && sp[i]<text_hi) out[found++]=sp[i]-text_lo;
 }
+static const char *wait_kinds[]={"cond","mutex","sema","sleep","equeue","gpu"};
+static const char *wait_kind(int kind) { return kind>=0 && kind<6 ? wait_kinds[kind] : "?"; }
+
+/* bbport BB_LONG_FRAMES=MS (with the frame statistics; 1 means 80 ms): for every frame longer than
+ * MS, what each thread did during it: CPU time, time blocked in the runtime by kind, with the call
+ * sites of its longest wait, and the rest ("other": runnable but not running, or a wait the runtime
+ * does not see). A wait is counted in the frame it ends in. Off by default. */
+typedef struct { _Atomic uint64_t tid, ns[6], longest; uint64_t site[3]; int kind; } FrameWaits;
+static FrameWaits frame_waits[512];
+static _Thread_local FrameWaits *my_frame_waits;
+static int long_frames_ms(void) {
+    static int ms=-1;
+    if (ms<0) { const char *s=getenv("BB_LONG_FRAMES"); const int v=s ? atoi(s) : 0; ms=v==1 ? 80 : v>1 ? v : 0; }
+    return ms;
+}
+static void frame_wait_note(int kind, uint64_t ns) {
+    if (!my_frame_waits) {
+        const uint64_t tid=bb_gettid();
+        for (uint64_t i=0,slot=(tid*0x9E3779B97F4A7C15ull)>>55;i<512 && !my_frame_waits;++i) {
+            FrameWaits *w=&frame_waits[(slot+i)%512];
+            uint64_t expected=0;
+            if (atomic_load(&w->tid)==tid || atomic_compare_exchange_strong(&w->tid,&expected,tid)) my_frame_waits=w;
+        }
+        if (!my_frame_waits) return;
+    }
+    FrameWaits *w=my_frame_waits;
+    atomic_fetch_add(&w->ns[kind>=0 && kind<6 ? kind : 0],ns);
+    if (ns>=2000000 && ns>atomic_load(&w->longest)) {
+        uint64_t sites[3];
+        guest_call_sites(sites);
+        w->site[0]=sites[0]; w->site[1]=sites[1]; w->site[2]=sites[2]; w->kind=kind;
+        atomic_store(&w->longest,ns);
+    }
+}
+void runtime_long_frame(double frame_ms, uint64_t residency_commits) {
+    const int ms=long_frames_ms();
+    if (ms<=0) return;
+    enum { MAX_THREADS=512 };
+    static BbThreadTime last[MAX_THREADS]; static int last_n;
+    static BbThreadTime now[MAX_THREADS];
+    static uint64_t frames, last_vm[4], last_commits;
+    static struct rusage last_ru;
+    const int n=bb_list_threads(now,MAX_THREADS);
+    uint64_t vm[4]; bb_system_memory_events(vm);
+    struct rusage ru; getrusage(RUSAGE_SELF,&ru);
+    /* This frame's waits, per thread id; every slot is emptied for the next frame. */
+    static struct { uint64_t tid, ns[6], longest, site[3]; int kind; } waits[512];
+    for (int i=0;i<512;++i) {
+        FrameWaits *w=&frame_waits[i];
+        waits[i].tid=atomic_load(&w->tid);
+        for (int k=0;k<6;++k) waits[i].ns[k]=atomic_exchange(&w->ns[k],0);
+        waits[i].site[0]=w->site[0]; waits[i].site[1]=w->site[1]; waits[i].site[2]=w->site[2]; waits[i].kind=w->kind;
+        waits[i].longest=atomic_exchange(&w->longest,0);
+    }
+    if (frames++ && frame_ms>=ms) {
+        typedef struct { const char *name; uint64_t id; double cpu, blocked[6], blocked_all, longest; int w; } Row;
+        static Row rows[MAX_THREADS]; int r=0;
+        for (int i=0;i<n;++i) {
+            double cpu=0;
+            for (int j=0;j<last_n;++j) if (last[j].id==now[i].id) { cpu=(now[i].cpu_ns-last[j].cpu_ns)/1e6; break; }
+            Row row={now[i].name,now[i].id,cpu,{0},0,0,-1};
+            for (int j=0;j<512;++j) if (waits[j].tid==now[i].id) {
+                row.w=j;
+                for (int k=0;k<6;++k) { row.blocked[k]=waits[j].ns[k]/1e6; row.blocked_all+=row.blocked[k]; }
+                row.longest=waits[j].longest/1e6;
+                break;
+            }
+            if (row.cpu>=3.0 || row.longest>=frame_ms/4) rows[r++]=row;
+        }
+        for (int i=1;i<r;++i) for (int j=i;j>0 && rows[j].cpu>rows[j-1].cpu;--j) { Row t=rows[j]; rows[j]=rows[j-1]; rows[j-1]=t; }
+        printf("Long frame %.1f ms (frame %llu): %llu residency set commits; process %ld major faults, %ld minor, %ld involuntary switches; system %llu compressions, %llu decompressions, %llu swap-ins, %llu swap-outs\n",
+               frame_ms,(unsigned long long)frames,(unsigned long long)(residency_commits-last_commits),ru.ru_majflt-last_ru.ru_majflt,ru.ru_minflt-last_ru.ru_minflt,ru.ru_nivcsw-last_ru.ru_nivcsw,
+               (unsigned long long)(vm[0]-last_vm[0]),(unsigned long long)(vm[1]-last_vm[1]),(unsigned long long)(vm[2]-last_vm[2]),(unsigned long long)(vm[3]-last_vm[3]));
+        for (int i=0;i<r && i<16;++i) {
+            const Row *row=&rows[i];
+            double other=frame_ms-row->cpu-row->blocked_all; if (other<0) other=0;
+            if (row->name[0]) printf("  %-28s CPU %6.1f ms",row->name,row->cpu);
+            else printf("  thread %-21llu CPU %6.1f ms",(unsigned long long)row->id,row->cpu);
+            for (int k=0;k<6;++k) if (row->blocked[k]>=0.5) printf(", %s %.1f",wait_kind(k),row->blocked[k]);
+            printf(", other %.1f",other);
+            if (row->w>=0 && row->longest>0)
+                printf("; longest %s %.1f ms at +%#llx<+%#llx<+%#llx",wait_kind(waits[row->w].kind),row->longest,
+                       (unsigned long long)waits[row->w].site[0],(unsigned long long)waits[row->w].site[1],(unsigned long long)waits[row->w].site[2]);
+            printf("\n");
+        }
+    }
+    memcpy(last,now,sizeof(now[0])*(size_t)n); last_n=n;
+    memcpy(last_vm,vm,sizeof(vm)); last_ru=ru; last_commits=residency_commits;
+}
+
 void runtime_wait_note(int kind, uint64_t ns) {
+    if (long_frames_ms()>0) frame_wait_note(kind,ns);
     /* Opt-in (BB_WAIT_STATS=1, or BB_WAIT_LOG): the stack scan and the shared table cost 3-10% of
      * the game's worker threads on an iPhone, and the frame statistics are on for every player. */
     static int enabled=-1;
@@ -401,7 +492,6 @@ void runtime_wait_note(int kind, uint64_t ns) {
 void runtime_wait_report(double frames) {
     sample_start();
     sample_report();
-    static const char *kinds[]={"cond","mutex","sema","sleep"};
     struct { WaitSite *w; uint64_t ns, count; } rows[512]; int n=0;
     for (int i=0;i<512;++i) {
         uint64_t ns=atomic_exchange(&wait_sites[i].ns,0), count=atomic_exchange(&wait_sites[i].count,0);
@@ -412,15 +502,15 @@ void runtime_wait_report(double frames) {
     if (!dump_checked) { const char *path=getenv("BB_WAIT_LOG"); if (path && *path) dump=fopen(path,"w"); dump_checked=1; }
     if (dump) {
         for (int i=0;i<n;++i)
-            fprintf(dump,"%s %d %s %#lx %#lx %#lx %.2f %.3f\n", rows[i].w->name, rows[i].w->tid, kinds[rows[i].w->kind&3],
+            fprintf(dump,"%s %d %s %#lx %#lx %#lx %.2f %.3f\n", rows[i].w->name, rows[i].w->tid, wait_kind(rows[i].w->kind),
                     (unsigned long)rows[i].w->site, (unsigned long)rows[i].w->site2, (unsigned long)rows[i].w->site3,
                     rows[i].count/frames, rows[i].ns/(frames*1e6));
         fprintf(dump,"--\n"); fflush(dump);
     }
     for (int i=1;i<n;++i) for (int j=i;j>0 && rows[j].ns>rows[j-1].ns;--j) { __typeof__(rows[0]) t=rows[j]; rows[j]=rows[j-1]; rows[j-1]=t; }
     printf("Guest waits per frame (thread kind +site):");
-    for (int i=0;i<n && i<12;++i) if (rows[i].ns/rows[i].count<5000000)
-        printf("%s %s %s +%#lx<+%#lx<+%#lx %.1fx %.2f ms", i ? ";" : "", rows[i].w->name, kinds[rows[i].w->kind&3],
+    for (int i=0,shown=0;i<n && shown<12;++i) if (rows[i].ns/rows[i].count<5000000)
+        printf("%s %s %s +%#lx<+%#lx<+%#lx %.1fx %.2f ms", shown++ ? ";" : "", rows[i].w->name, wait_kind(rows[i].w->kind),
                (unsigned long)rows[i].w->site, (unsigned long)rows[i].w->site2, (unsigned long)rows[i].w->site3,
                rows[i].count/frames, rows[i].ns/(frames*1e6));
     printf("\n");

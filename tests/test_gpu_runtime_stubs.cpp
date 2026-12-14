@@ -37,6 +37,8 @@ int runtime_memory_direct_phys(uintptr_t, uint64_t*, uintptr_t*) { std::abort();
 void* runtime_memory_backing_pointer(uint64_t) { std::abort(); }
 uintptr_t runtime_memory_resolve(const char*) { std::abort(); }
 void runtime_wait_report(double) {}
+void runtime_long_frame(double, uint64_t) {}
+void runtime_wait_note(int, uint64_t) {}
 void runtime_sleep_stats(uint64_t* calls, uint64_t* ns) { *calls = 0; *ns = 0; }
 uint64_t runtime_heap_growths() { return 0; }
 }

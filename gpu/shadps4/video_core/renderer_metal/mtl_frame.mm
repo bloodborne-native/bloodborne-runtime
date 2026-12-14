@@ -881,7 +881,7 @@ void RetainFencesUntilDone(Owned& o) {
     // The command buffer does not retain what it uses (unretained references).
     __block std::vector<id<MTLFence>> fences = o.fence_pool;
     [o.cmd addCompletedHandler:^(id<MTLCommandBuffer>) {
-      fences.clear();
+      MetalFrame::TimedRelease("fences", fences);
     }];
 }
 
@@ -898,7 +898,7 @@ void ReturnScratchWhenDone(Owned& o) {
               scratch_pool.push_back(b);
           }
       }
-      buffers.clear();
+      MetalFrame::TimedRelease("scratch buffers", buffers);
     }];
 }
 
@@ -910,7 +910,7 @@ void CommitChunk(Owned& o) {
         __block std::vector<id<MTLBuffer>> keep = std::move(o.keep);
         o.keep.clear();
         [o.cmd addCompletedHandler:^(id<MTLCommandBuffer>) {
-          keep.clear();
+          MetalFrame::TimedRelease("temporary buffers", keep);
         }];
     }
     [o.cmd commit];

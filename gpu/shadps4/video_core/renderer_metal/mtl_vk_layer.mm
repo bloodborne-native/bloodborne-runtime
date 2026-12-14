@@ -441,7 +441,7 @@ void CommitOwned(uint32_t count, Get&& get, const std::vector<EventSignal>* sign
             // Our temporary buffers live until the GPU is done with them.
             __block std::vector<id<MTLBuffer>> keep = std::move(o->keep);
             [o->cmd addCompletedHandler:^(id<MTLCommandBuffer>) {
-              keep.clear();
+              MetalFrame::TimedRelease("temporary buffers", keep);
             }];
         }
         [o->cmd commit];

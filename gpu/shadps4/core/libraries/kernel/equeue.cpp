@@ -22,6 +22,8 @@
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/libs.h"
 
+extern "C" void runtime_wait_note(int kind, uint64_t ns); // bbport: src/runtime_kernel.c
+
 namespace Libraries::Kernel {
 
 extern boost::asio::io_context io_context;
@@ -518,6 +520,7 @@ int PS4_SYSV_ABI sceKernelWaitEqueue(OrbisKernelEqueue eq, OrbisKernelEvent* ev,
         const u64 ns = u64(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                 std::chrono::steady_clock::now() - wait_start)
                                 .count());
+        runtime_wait_note(4, ns); // bbport: the wait profile and BB_LONG_FRAMES
         std::scoped_lock lk{equeue_wait_mutex};
         auto it = std::find_if(equeue_wait_stats.begin(), equeue_wait_stats.end(),
                                [&](const auto& s) { return s.name == equeue->GetName(); });

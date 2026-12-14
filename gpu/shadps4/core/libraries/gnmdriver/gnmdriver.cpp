@@ -139,6 +139,7 @@ static void WaitPreviousFrame();
 // resource objects a frame, out of memory after minutes). Should the heap grow anyway (the game
 // asks for more memory with mmap, which it never does otherwise), K becomes 0 for the session.
 extern "C" std::uint64_t runtime_heap_growths(void);
+extern "C" void runtime_wait_note(int kind, std::uint64_t ns); // bbport: src/runtime_kernel.c
 static u32 submits_this_frame = 0;
 static bool overlap_off = false;
 static u32 SubmitsAhead() {
@@ -188,11 +189,12 @@ static void WaitPreviousFrame() {
     BbTimeline::Note(BbTimeline::GuestWaitBegin, u64(frames_submitted));
     const auto start = std::chrono::steady_clock::now();
     cv_lock.wait(lock, [] { return frames_retired >= u64(frames_submitted); });
-    BbStats::gnm_frame_waits.fetch_add(1, std::memory_order_relaxed);
-    BbStats::gnm_frame_wait_ns.fetch_add(
+    const u64 waited_ns = u64(
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start)
-            .count(),
-        std::memory_order_relaxed);
+            .count());
+    BbStats::gnm_frame_waits.fetch_add(1, std::memory_order_relaxed);
+    BbStats::gnm_frame_wait_ns.fetch_add(waited_ns, std::memory_order_relaxed);
+    runtime_wait_note(5, waited_ns); // the wait profile and BB_LONG_FRAMES (kind "gpu")
     BbTimeline::Note(BbTimeline::GuestWaitEnd, u64(frames_submitted));
 }
 
@@ -204,11 +206,12 @@ static void WaitGpuIdle() {
     }
     const auto start = std::chrono::steady_clock::now();
     cv_lock.wait(lock, [] { return submission_lock == 0; });
-    BbStats::gnm_frame_waits.fetch_add(1, std::memory_order_relaxed);
-    BbStats::gnm_frame_wait_ns.fetch_add(
+    const u64 waited_ns = u64(
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start)
-            .count(),
-        std::memory_order_relaxed);
+            .count());
+    BbStats::gnm_frame_waits.fetch_add(1, std::memory_order_relaxed);
+    BbStats::gnm_frame_wait_ns.fetch_add(waited_ns, std::memory_order_relaxed);
+    runtime_wait_note(5, waited_ns); // the wait profile and BB_LONG_FRAMES (kind "gpu")
 }
 
 // Write a special ending NOP packet with N DWs data block

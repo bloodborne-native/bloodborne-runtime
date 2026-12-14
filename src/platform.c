@@ -27,6 +27,8 @@ static uintptr_t low_next=BB_LOW_MIN;
 #include <asm/prctl.h>
 
 uint64_t bb_gettid(void) { return (uint64_t)syscall(SYS_gettid); }
+int bb_list_threads(BbThreadTime *out, int max) { (void)out; (void)max; return 0; }
+void bb_system_memory_events(uint64_t out[4]) { out[0]=out[1]=out[2]=out[3]=0; }
 size_t bb_read_memory(void *dst, uintptr_t src, size_t n) {
     struct iovec local={dst,n}, remote={(void *)src,n};
     const ssize_t got=process_vm_readv(getpid(),&local,1,&remote,1,0);
@@ -142,6 +144,7 @@ uint32_t bb_guest_tls_displacement(void) { return 0; }
 #include <pthread/qos.h>
 #include <objc/objc.h>
 #include <mach/mach.h>
+#include <dispatch/dispatch.h>
 #include <TargetConditionals.h>
 #if TARGET_OS_IPHONE
 /* iOS (proof of concept) has no <mach/mach_vm.h>; its vm_* calls take 64-bit addresses on arm64. */
@@ -155,6 +158,43 @@ uint32_t bb_guest_tls_displacement(void) { return 0; }
 #endif
 
 uint64_t bb_gettid(void) { uint64_t id=0; pthread_threadid_np(NULL,&id); return id; }
+int bb_list_threads(BbThreadTime *out, int max) {
+    thread_act_array_t threads; mach_msg_type_number_t count=0;
+    if (task_threads(mach_task_self(),&threads,&count)!=KERN_SUCCESS) return 0;
+    int n=0;
+    for (mach_msg_type_number_t i=0;i<count;++i) {
+        thread_extended_info_data_t ext; mach_msg_type_number_t ext_count=THREAD_EXTENDED_INFO_COUNT;
+        thread_identifier_info_data_t ident; mach_msg_type_number_t ident_count=THREAD_IDENTIFIER_INFO_COUNT;
+        if (n<max && thread_info(threads[i],THREAD_EXTENDED_INFO,(thread_info_t)&ext,&ext_count)==KERN_SUCCESS &&
+            thread_info(threads[i],THREAD_IDENTIFIER_INFO,(thread_info_t)&ident,&ident_count)==KERN_SUCCESS) {
+            out[n].id=ident.thread_id;
+            out[n].cpu_ns=ext.pth_user_time+ext.pth_system_time;
+            snprintf(out[n].name,sizeof(out[n].name),"%s",ext.pth_name);
+#if !TARGET_OS_IPHONE
+            /* A dispatch worker has no name: its queue's label names it (Metal's queues live as
+             * long as the device; the queue pointer is read without faulting). */
+            uint64_t queue=0;
+            if (!out[n].name[0] && ident.dispatch_qaddr &&
+                bb_read_memory(&queue,(uintptr_t)ident.dispatch_qaddr,sizeof(queue))==sizeof(queue) && queue) {
+                const char *label=dispatch_queue_get_label((dispatch_queue_t)(uintptr_t)queue);
+                if (label) snprintf(out[n].name,sizeof(out[n].name),"q:%s",label);
+            }
+#endif
+            ++n;
+        }
+        mach_port_deallocate(mach_task_self(),threads[i]);
+    }
+    vm_deallocate(mach_task_self(),(vm_address_t)threads,count*sizeof(thread_act_t));
+    return n;
+}
+void bb_system_memory_events(uint64_t out[4]) {
+    vm_statistics64_data_t vm; mach_msg_type_number_t count=HOST_VM_INFO64_COUNT;
+    out[0]=out[1]=out[2]=out[3]=0;
+    static mach_port_t host;
+    if (!host) host=mach_host_self();
+    if (host_statistics64(host,HOST_VM_INFO64,(host_info64_t)&vm,&count)!=KERN_SUCCESS) return;
+    out[0]=vm.compressions; out[1]=vm.decompressions; out[2]=vm.swapins; out[3]=vm.swapouts;
+}
 size_t bb_read_memory(void *dst, uintptr_t src, size_t n) {
     /* Page by page: a read stops at the first unreadable page, as process_vm_readv does. */
     size_t done=0;

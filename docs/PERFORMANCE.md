@@ -112,6 +112,31 @@ At 720p about 10 ms did not shrink with resolution: vertex work, shadow maps, sm
 copies and idle. Every clear, tessellated draw and copy between draws ended a Metal render pass,
 and on Apple's tile-based GPUs each new pass reloads its attachments.
 
+## Long frames
+
+At a 30 FPS limit the average holds at 30 while single frames take 60–250 ms. `BB_LONG_FRAMES`
+(Building) records what every thread did in each of them. Two kinds, measured on the M3 Pro in
+Iosefka's Clinic (Metal, native 1080p, recompiled, uncapped mode with a 30 FPS limit, standing
+still, 140 s after the first 20 s in the level):
+
+- **The GPU driver accepting a submission late** (most of them in steady play): Metal's
+  submission queue (`com.Metal.CommandQueueDispatch`) spends 20–70 ms of CPU in the kernel call
+  that submits command buffers (`IOGPUCommandQueueSubmitCommandBuffers`, 1,457 of its 1,889
+  samples in a 25 s sample); the game's render thread waits that long for the previous frame and
+  its main thread for the render thread. Our completion handlers are not slow and completions are
+  not late, and the residency set is not committed in those frames. How often it happens follows
+  the memory Metal keeps resident:
+
+  | Low memory mode | Metal memory | Frames of 49 ms or more | p99 |
+  |---|---|---|---|
+  | Off (4 runs) | about 9 GB | 29–37 | 42–45 ms |
+  | On (2 runs) | 3.4 GB | 3 and 5 | 35.4–35.9 ms |
+
+  Without the residency set (`BB_RESIDENCY_SET=0`) one run had 9 such frames and the next fell to
+  4.2 FPS, Metal making memory resident at every submission: not an option.
+- **The game's main thread** running 60–210 ms of its own code, mostly in the first seconds after
+  a load.
+
 ## What helped
 
 | Change | Renderer, upscaler, place | Effect |
