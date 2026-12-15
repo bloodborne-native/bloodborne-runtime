@@ -81,7 +81,7 @@ which developed the command layer and frame encoder further. The macOS platform 
 path and the render adapter were added here. Full list:
 [Credits and licenses](docs/CREDITS.md).
 
-Licensed under the [GNU GPL v2 or later](LICENSE); the online module is GPL-3.0-or-later (it
-includes bbhost's code). Not affiliated with shadPS4, Sony Interactive Entertainment,
+Licensed under the [GNU GPL v3 or later](LICENSE) (since 2026-12-15; GPL-2.0-or-later before).
+Code taken from GPL-2.0-or-later projects (shadPS4, bbport up to 0.7 and others) keeps its notices; their "or later" terms let it be distributed under GPL-3.0. Not affiliated with shadPS4, Sony Interactive Entertainment,
 FromSoftware or AMD. *Bloodborne* is a trademark of Sony Interactive Entertainment. No game files
 are included.
