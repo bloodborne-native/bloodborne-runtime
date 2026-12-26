@@ -15,6 +15,19 @@ void GpuProfiler::Init(const Instance& instance, Scheduler& scheduler) {
     if (!env || env[0] != '1' || instance_ptr) {
         return;
     }
+    // The native Metal frame (the default on macOS and iOS) installs no query functions: calling
+    // them jumped to 0 (bloodborne-ios#1). The profile needs Vulkan (BB_METAL_FRAME=0 on macOS).
+    const auto& d = VULKAN_HPP_DEFAULT_DISPATCHER;
+    const char* missing = !d.vkCreateQueryPool       ? "vkCreateQueryPool"
+                          : !d.vkResetQueryPool      ? "vkResetQueryPool"
+                          : !d.vkGetQueryPoolResults ? "vkGetQueryPoolResults"
+                          : !d.vkCmdResetQueryPool   ? "vkCmdResetQueryPool"
+                          : !d.vkCmdWriteTimestamp2  ? "vkCmdWriteTimestamp2"
+                                                     : nullptr;
+    if (missing) {
+        std::printf("GPU profile: off (this backend has no %s)\n", missing);
+        return;
+    }
     instance_ptr = new GpuProfiler(instance, scheduler);
 }
 
