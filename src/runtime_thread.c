@@ -232,6 +232,32 @@ static void set_host_name(const char *name) {
     memcpy(host,name,strnlen(name,sizeof(host)-1));
     bb_set_thread_name(host);
 }
+#ifdef BB_HAVE_BBCPU
+/* Stacks of finished guest threads, kept for new ones as FreeBSD's libthr does: the low range never
+ * gives an address out twice, and the game starts over a dozen threads per area load. A kept stack
+ * stays mapped (a stale guest pointer into it does not fault) but gives its pages back. */
+typedef struct FreeStack { void *base; size_t size; struct FreeStack *next; } FreeStack;
+static FreeStack *free_stacks;
+static void *stack_take(size_t size) {
+    void *base=NULL;
+    pthread_mutex_lock(&lock);
+    for (FreeStack **link=&free_stacks;*link;link=&(*link)->next) if ((*link)->size==size) {
+        FreeStack *s=*link;
+        base=s->base; *link=s->next; free(s);
+        break;
+    }
+    pthread_mutex_unlock(&lock);
+    return base ? base : runtime_low_map(size,PROT_READ|PROT_WRITE);
+}
+static void stack_give(void *base,size_t size) {
+    FreeStack *s=malloc(sizeof(*s));
+    if (!s) return;
+    /* New zero pages at the same address; on failure the stack is left as it is, unused. */
+    if (mmap(base,size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)==MAP_FAILED) { free(s); return; }
+    s->base=base; s->size=size;
+    pthread_mutex_lock(&lock); s->next=free_stacks; free_stacks=s; pthread_mutex_unlock(&lock);
+}
+#endif
 static void *host_start(void *p) {
     GuestThread *t=p;
     bb_game_thread_priority();
@@ -250,6 +276,16 @@ static void *host_start(void *p) {
     }
     runtime_thread_keys_cleanup();
     probe_lifecycle(t, "exit");
+#ifdef BB_HAVE_BBCPU
+    /* The last guest code of this thread has run (the key destructors above), and the host has a
+     * stack of its own: its CPU state and guest stack go now, joined later or not. */
+    if (bbcpu_enabled()) {
+        void *stack=t->guest_stack;
+        t->guest_stack=NULL;
+        bbcpu_thread_exit();
+        if (stack) stack_give(stack,t->guest_stack_size);
+    }
+#endif
     pthread_mutex_lock(&lock); t->finished=1; ++exited; pthread_mutex_unlock(&lock);
     return t->result;
 }
@@ -269,7 +305,11 @@ static int32_t create(GuestThread **out,ThreadAttr **attr_slot,GuestEntry entry,
     /* Stacks below 1 TiB as on PS4; guest code may pack stack addresses. */
     /* Whole 16 KiB pages: macOS rejects other stack sizes (the thread would get a high default stack). */
     size_t stack_bytes=((size_t)stack+STACK_MARGIN+16383)&~(size_t)16383;
+#ifdef BB_HAVE_BBCPU
+    void *stack_memory=bbcpu_enabled() ? stack_take(stack_bytes) : runtime_low_map(stack_bytes,PROT_READ|PROT_WRITE);
+#else
     void *stack_memory=runtime_low_map(stack_bytes,PROT_READ|PROT_WRITE);
+#endif
     if (bbcpu_enabled()) {
         /* Translated guest code: the low stack is the guest's, the host thread gets its own. */
         if (!stack_memory) { fputs("STOP: cannot allocate a guest stack\n",stderr); exit(21); }
